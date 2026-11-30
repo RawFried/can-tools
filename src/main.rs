@@ -20,8 +20,8 @@ use can_tools::state::{ServerInfo, SharedState};
 #[derive(Debug, Parser)]
 #[command(name = "can-tools", version, about)]
 struct Cli {
-    /// 监听地址 (默认仅本机可访问)。
-    #[arg(short = 'H', long, default_value = "127.0.0.1")]
+    /// 监听地址 (默认监听所有网卡)。
+    #[arg(short = 'H', long, default_value = "0.0.0.0")]
     host: String,
     /// 监听端口。
     #[arg(short, long, default_value_t = 8787)]
@@ -82,7 +82,15 @@ async fn run() -> Result<()> {
         host => host,
     };
     let url = format!("http://{display_host}:{}/", address.port());
+    // 启动日志/控制台统一打印用户实际指定的监听地址与端口, 便于排查。
+    let listen_port = if cli.port == 0 {
+        address.port()
+    } else {
+        cli.port
+    };
+    let listen = format!("{}:{}", cli.host, listen_port);
     println!("CAN Tools {} 已启动: {url}", env!("CARGO_PKG_VERSION"));
+    println!("监听地址: {listen}");
     println!("数据目录: {}", data_dir.display());
     println!("录制目录: {}", recordings_dir.display());
     match &log_file {
@@ -91,6 +99,9 @@ async fn run() -> Result<()> {
     }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        listen = %listen,
+        host = %cli.host,
+        port = listen_port,
         %url,
         data_dir = %data_dir.display(),
         recordings_dir = %recordings_dir.display(),
@@ -216,7 +227,22 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use super::channel_dbc_name;
+    use super::{channel_dbc_name, Cli};
+    use clap::Parser;
+
+    #[test]
+    fn default_host_listens_on_all_interfaces() {
+        let cli = Cli::parse_from(["can-tools"]);
+        assert_eq!(cli.host, "0.0.0.0");
+        assert_eq!(cli.port, 8787);
+    }
+
+    #[test]
+    fn explicit_host_and_port_are_kept_for_logging() {
+        let cli = Cli::parse_from(["can-tools", "--host", "192.168.1.10", "--port", "9000"]);
+        assert_eq!(cli.host, "192.168.1.10");
+        assert_eq!(cli.port, 9000);
+    }
 
     #[test]
     fn channel_dbc_name_parses_prefixed_files() {

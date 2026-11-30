@@ -26,21 +26,21 @@ Rust 后端直接通过 USB 与设备通信，浏览器前端负责配置与展�
 cargo run --release
 ```
 
-默认监听 `127.0.0.1:8787` 并自动打开浏览器。常用参数：
+默认监听 `0.0.0.0:8787`（所有网卡）并在本机自动打开 `http://127.0.0.1:8787/`。常用参数：
 
 ```text
--H, --host <HOST>        监听地址 [default: 127.0.0.1]
+-H, --host <HOST>        监听地址 [default: 0.0.0.0]
 -p, --port <PORT>        监听端口 [default: 8787]
     --data-dir <DIR>     数据目录（默认录制到其 recordings 子目录，可在页面修改）
     --no-browser         不自动打开浏览器
 ```
 
-浏览器访问 `http://127.0.0.1:8787/`。数据目录默认遵循 XDG：
+浏览器访问 `http://127.0.0.1:8787/`（局域网内用 `http://<本机IP>:8787/`）。数据目录默认遵循 XDG：
 `$CAN_TOOLS_DATA_DIR` → `$XDG_DATA_HOME/can-tools` →
 `$HOME/.local/share/can-tools` → 系统临时目录下的 `can-tools`。
 
-> 服务默认仅监听回环地址且没有身份认证；若用 `--host 0.0.0.0` 暴露到局域网，
-> 请自行确保网络可信。
+> 服务默认监听所有网卡且没有身份认证；仅需本机访问时请用 `--host 127.0.0.1`，
+> 暴露到局域网时请自行确保网络可信。
 
 ## 设备权限
 
@@ -251,7 +251,7 @@ git push origin vX.Y.Z
 
 适用于 Ubuntu/Debian 工控机；包内包含：
 
-- `can-tools` 二进制与 `can-tools.service`（默认 `127.0.0.1:8787`、数据目录 `/var/lib/can-tools`）；
+- `can-tools` 二进制与 `can-tools.service`（默认 `0.0.0.0:8787`、数据目录 `/var/lib/can-tools`）；
 - `can-tools-can.service`：开机按 `/etc/default/can-tools-can` 自动把 SocketCAN 接口 up；
 - `99-usbcan.rules`：把 USB 设备授权给 `can` 组。
 
@@ -276,8 +276,8 @@ sudo dpkg -i dist/can-tools_<version>_<arch>.deb
 - **CAN 接口自动 up**：`can-tools-can.service` 开机读取
   `/etc/default/can-tools-can`（默认 `CAN_INTERFACES="can0:500000"`）；修改接口/速率后
   `sudo systemctl restart can-tools-can`。已 UP 的接口会跳过。
-- 访问 `http://127.0.0.1:8787/`；远程查看用
-  `ssh -L 8787:127.0.0.1:8787 jz@<host>`。
+- 访问 `http://127.0.0.1:8787/`（局域网内用 `http://<本机IP>:8787/`）；若用
+  `--host 127.0.0.1` 限制为本机，远程查看可 `ssh -L 8787:127.0.0.1:8787 jz@<host>`。
 - USB 权限由包内 udev 规则授予 `can` 组，首次安装后重新插拔设备。
 - 升级二进制后若应用正在运行，需要手动 `sudo systemctl restart can-tools` 才会用上新版本。
 - 卸载：`sudo apt remove can-tools`（保留 `/var/lib/can-tools` 数据）。
