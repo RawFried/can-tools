@@ -83,6 +83,7 @@ export const els = {
   lastLogMsg: byId<HTMLElement>('lastLogMsg'),
   visibleCount: byId<HTMLElement>('visibleCount'),
   bufferUsage: byId<HTMLElement>('bufferUsage'),
+  displayDropped: byId<HTMLElement>('displayDropped'),
 
   /* 录制文件 */
   recordingsWrap: byId<HTMLElement>('recordingsWrap'),

@@ -104,6 +104,10 @@ export function updateControls(): void {
 export function updateStrip(): void {
   els.visibleCount.textContent = '显示 ' + fmtInt(els.framesBody.rows.length) + ' 行';
   els.bufferUsage.textContent = '缓冲 ' + fmtInt(state.buffer.length) + ' / ' + fmtInt(BUFFER_CAP);
+  els.displayDropped.hidden = state.displayDropped === 0;
+  if (state.displayDropped > 0) {
+    els.displayDropped.textContent = '跳过 ' + fmtInt(state.displayDropped) + ' 帧';
+  }
 }
 
 export function updateEmpty(): void {

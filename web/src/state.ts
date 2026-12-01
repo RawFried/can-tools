@@ -31,6 +31,8 @@ export interface AppState {
   wsTimer: number | null;
   buffer: FrameDto[];
   pending: FrameDto[];
+  /** 显示跟不上接收速度时被跳过的帧数；只影响表格显示，缓冲与录制不受影响。 */
+  displayDropped: number;
   paused: boolean;
   pausedHidden: number;
   autoscroll: boolean;
@@ -51,6 +53,7 @@ export const state: AppState = {
   wsTimer: null,
   buffer: [],
   pending: [],
+  displayDropped: 0,
   paused: false,
   pausedHidden: 0,
   autoscroll: true,
