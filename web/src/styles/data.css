@@ -208,8 +208,8 @@ td.c-type {
   font-size: 0.78rem;
   color: var(--ui-ink-2);
 }
-/* 发送帧：类型格前置 TX 实心标签（与“变化字节”共用信号色） */
-td.c-type .tx-tag {
+/* 帧方向标签：RX 文字标签、TX 实心信号色标签（与“变化字节”共用信号色） */
+td.c-type :is(.tx-tag, .rx-tag) {
   display: inline-block;
   margin-right: 0.35rem;
   padding: 0 0.28rem;
@@ -218,8 +218,15 @@ td.c-type .tx-tag {
   font-weight: 700;
   letter-spacing: 0.06em;
   line-height: 1.45;
+  border: 1px solid transparent;
+}
+td.c-type .tx-tag {
   background: var(--ui-signal);
   color: var(--ui-on-signal);
+}
+td.c-type .rx-tag {
+  border-color: var(--ui-ink-2);
+  color: var(--ui-ink-2);
 }
 td.c-data {
   letter-spacing: 0.03em;
