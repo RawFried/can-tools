@@ -827,9 +827,10 @@ impl Worker {
             return Err(format!("发送到 SocketCAN 链路 {name} 失败: {error}"));
         }
         self.stats.tx_frames += 1;
-        // 发送结果回显到实时报文: 占用接收序号但不计入 rx 统计, 也不写入录制。
+        // 发送结果回显到实时报文并写入录制 (direction=tx); 占用 display 序号但不计入 rx 统计。
         self.seq += 1;
         let dto = FrameDto::sent(self.seq, now_ms(), channel, &frame);
+        self.record_frame(&dto, &name);
         self.shared.push_frames(vec![dto]);
         self.publish_status();
         let detail = if frame.remote {
@@ -1079,8 +1080,14 @@ impl Worker {
         self.rate_frames += 1;
         self.seq += 1;
         let dto = crate::can::types::FrameDto::new(self.seq, now_ms, channel, frame);
+        self.record_frame(&dto, link);
+        batch.push(dto);
+    }
+
+    /// 写入录制文件 (接收与发送帧共用); 失败时停止录制并记录错误。
+    fn record_frame(&mut self, dto: &FrameDto, link: &str) {
         if let Some(recorder) = self.recorder.as_mut() {
-            if let Err(error) = recorder.write(&dto, link) {
+            if let Err(error) = recorder.write(dto, link) {
                 self.shared
                     .log("error", format!("写入录制文件失败: {error}; 已停止录制"));
                 self.recorder = None;
@@ -1088,7 +1095,6 @@ impl Worker {
             }
         }
         self.stats.recorded_frames = self.recorder.as_ref().map_or(0, Recorder::frames);
-        batch.push(dto);
     }
 
     /// 设备意外断开: 释放 USB 句柄并更新状态, 保留已接收帧与 SocketCAN 链路。
@@ -1335,8 +1341,8 @@ mod tests {
         assert_eq!(summary.frames, 1);
         let path = directory.path().join("recordings").join(&summary.name);
         let content = std::fs::read_to_string(path).unwrap();
-        assert!(content.contains("channel,link,id,id_hex"));
-        assert!(content.contains(",1,CAN1,291,0x123,0,0,2,AA BB"));
+        assert!(content.contains("channel,link,direction,id,id_hex"));
+        assert!(content.contains(",1,CAN1,rx,291,0x123,0,0,2,AA BB"));
     }
 
     fn set_filters(worker: &mut Worker, id: u8, filters: Vec<SoftwareFilter>) {
@@ -1652,6 +1658,8 @@ mod tests {
     fn poll_and_send_use_channel_trait_object() {
         let directory = tempfile::tempdir().unwrap();
         let mut worker = test_worker(directory.path());
+        let recorder = Recorder::create(&worker.recordings_dir, 0).unwrap();
+        worker.recorder = Some(recorder);
         let fake = FakeChannel::new(
             "can0",
             ChannelSource::SocketCan,
@@ -1677,6 +1685,7 @@ mod tests {
 
         worker.poll_frames();
         assert_eq!(worker.stats.rx_frames, 1);
+        assert_eq!(worker.stats.recorded_frames, 1);
         assert_eq!(worker.shared.frames().len(), 1);
 
         worker
@@ -1698,6 +1707,14 @@ mod tests {
         assert_eq!(frames[1].id, 0x321);
         assert_eq!(frames[1].data, "DE AD");
         assert_eq!(worker.stats.rx_frames, 1);
+        // 发送帧同样写入录制, 用 direction=tx 标记。
+        assert_eq!(worker.stats.recorded_frames, 2);
+        let summary = worker.recorder.take().unwrap().finish().unwrap();
+        let content =
+            std::fs::read_to_string(directory.path().join("recordings").join(&summary.name))
+                .unwrap();
+        assert!(content.contains(",3,can0,rx,"), "{content}");
+        assert!(content.contains(",3,can0,tx,"), "{content}");
         assert_eq!(worker.slots[0].id, 0);
         assert_eq!(worker.slots[1].id, 1);
         // 运行中的 SocketCAN 状态来自通道配置。

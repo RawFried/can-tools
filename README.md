@@ -119,7 +119,7 @@ USB 之外还能同时接入 Linux SocketCAN 接口（PCAN/`vcan` 等），它�
 cargo test --test hw_selftest -- --ignored --nocapture
 ```
 
-录制文件保存的是**接收帧**；正常总线模式下发送帧不会被本机回显，除非设备/总线回环。
+录制文件同时保存**接收帧与本地发送帧**，`direction` 列区分 `rx`/`tx`；总线回环（如自测模式）会产生额外的 `rx` 记录。
 
 ## 报文保存
 点击“开始录制”后，每帧写入当前录制目录下的 `can-YYYYmmdd-HHMMSS.csv`。录制目录默认是
@@ -127,13 +127,13 @@ cargo test --test hw_selftest -- --ignored --nocapture
 `<数据目录>/recording-dir.txt`，重启后仍生效；正在录制时切换会保留当前文件、下一次录制写入新目录）。
 
 ```text
-time,unix_ms,channel,link,id,id_hex,extended,remote,dlc,data
-2026-11-09 15:00:00.123,1762681200123,1,CAN1,291,0x123,0,0,8,11 22 33 44 55 66 77 88
-2026-11-09 15:00:00.124,1762681200124,3,can0,291,0x123,0,0,8,11 22 33 44 55 66 77 88
+time,unix_ms,channel,link,direction,id,id_hex,extended,remote,dlc,data
+2026-11-09 15:00:00.123,1762681200123,1,CAN1,rx,291,0x123,0,0,8,11 22 33 44 55 66 77 88
+2026-11-09 15:00:00.124,1762681200124,3,can0,tx,291,0x123,0,0,8,11 22 33 44 55 66 77 88
 ```
 
 `channel` 从 1 开始（USB 为 1/2，SocketCAN 通道 id 2 对应 3），`link` 是通道名
-（`CAN1`/`CAN2`/`can0`）。录制在停止录制或进程退出时 flush（关闭 USB 设备时若仍有
+（`CAN1`/`CAN2`/`can0`），`direction` 为 `rx`（接收）或 `tx`（发送）。录制在停止录制或进程退出时 flush（关闭 USB 设备时若仍有
 SocketCAN 链路在运行则继续录制）；写入失败会停止录制并记录错误，不影响实时查看。
 只要还有运行中的 USB 通道或 SocketCAN 链路就能开始录制，不要求 USB 设备已打开。
 
@@ -308,7 +308,7 @@ ARCH=aarch64 BIN=target/aarch64-unknown-linux-gnu/release/can-tools \
 部分发行版没有 `libfuse2`，可直接解包运行：
 
 ```bash
-./can-tools-0.4.10-x86_64.AppImage --appimage-extract-and-run
+./can-tools-0.4.11-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ## 交叉编译（cargo-zigbuild）

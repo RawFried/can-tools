@@ -141,9 +141,10 @@ Hex values in JSON are plain unsigned integers (not strings). The UI is responsi
 `0`/`1` for USB, `2`–`65` for SocketCAN links. `device_ts` is the raw 32-bit counter reported by the
 USB device (`0` for SocketCAN frames). `data` is uppercase hex separated by single spaces (empty
 string when `dlc` is 0). `tx` is `true` for frames written by `POST /api/send`: they are pushed into
-the live buffer and streamed to WebSocket clients so the UI can show them, but they are not counted
-as received frames (`stats.rx_frames`/`stats.rx_rate`) and are not written to recordings. `seq` stays
-strictly increasing across received and sent frames.
+the live buffer and streamed to WebSocket clients so the UI can show them, and they are recorded
+with `direction=tx` when recording is active. They are not counted as received frames
+(`stats.rx_frames`/`stats.rx_rate`). `seq` stays strictly increasing across received and sent
+frames.
 
 ## DBC definition object
 
@@ -384,9 +385,9 @@ Chinese message.
   0–8 and `data` must be empty.
 - A successfully sent frame is pushed into the live frame buffer with `tx: true` and broadcast as a
   normal `frames` event, so it appears in the frame list even when the bus does not loop it back.
-  Sent frames are not added to recordings and do not change `stats.rx_frames`/`stats.rx_rate`; only
-  frames received from the bus are recorded. A device or bus that echoes the frame (for example
-  `self_test` mode) produces an additional received frame with `tx: false`.
+  It is also appended to the active recording with `direction=tx`. Sent frames do not change
+  `stats.rx_frames`/`stats.rx_rate`. A device or bus that echoes the frame (for example `self_test`
+  mode) produces an additional received frame with `tx: false` and `direction=rx`.
 
 Response: `{"ok": true, "status": { ... }}`
 
@@ -459,11 +460,13 @@ file fails with `日志文件不存在`.
 Recording files are UTF-8 CSV with this header:
 
 ```text
-time,unix_ms,channel,link,id,id_hex,extended,remote,dlc,data
+time,unix_ms,channel,link,direction,id,id_hex,extended,remote,dlc,data
 ```
 
 - `channel` keeps the historical 1-based numbering (`1`/`2` for USB, `3` for link id 2, …).
 - `link` is the routing name: `CAN1`, `CAN2` or the SocketCAN interface name (`can0`).
+- `direction` is `rx` for frames received from the bus and `tx` for frames sent with
+  `POST /api/send`. Both are recorded.
 - `id` is decimal, `id_hex` is `0x`-prefixed hex, `extended`/`remote` are `0`/`1`, `data` is
   uppercase hex separated by single spaces.
 

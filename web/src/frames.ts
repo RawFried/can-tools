@@ -129,16 +129,13 @@ function buildRow(f: FrameDto): HTMLTableRowElement {
   return row;
 }
 
-/** 帧类型格：发送帧前置 TX 标签，远程帧沿用 `/ 远程` 后缀。 */
+/** 帧类型格：前置方向标签（RX 接收 / TX 发送），远程帧沿用 `/ 远程` 后缀。 */
 function renderTypeCell(cell: HTMLTableCellElement, f: FrameDto): void {
   const baseType = f.extended ? '扩展' : '标准';
-  const nodes: Node[] = [];
-  if (f.tx) {
-    const tag = document.createElement('span');
-    tag.className = 'tx-tag';
-    tag.textContent = 'TX';
-    nodes.push(tag);
-  }
+  const tag = document.createElement('span');
+  tag.className = f.tx ? 'tx-tag' : 'rx-tag';
+  tag.textContent = f.tx ? 'TX' : 'RX';
+  const nodes: Node[] = [tag];
   nodes.push(document.createTextNode(f.remote ? baseType + ' / 远程' : baseType));
   cell.replaceChildren(...nodes);
 }
@@ -240,7 +237,7 @@ function matchesFilter(f: FrameDto): boolean {
     f.data,
     baseType,
     f.remote ? '远程' : '',
-    f.tx ? 'tx 发送' : '',
+    f.tx ? 'tx 发送' : 'rx 接收',
   ]
     .join(' ')
     .toLowerCase();

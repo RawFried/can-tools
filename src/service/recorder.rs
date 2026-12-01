@@ -12,8 +12,9 @@ use chrono::{Local, TimeZone};
 
 use crate::can::types::FrameDto;
 
-/// 表头 (CSV 首行)。`channel` 沿用 1 基编号, `link` 是通道名 (`CAN1`/`CAN2`/`can0`)。
-const HEADER: &str = "time,unix_ms,channel,link,id,id_hex,extended,remote,dlc,data\n";
+/// 表头 (CSV 首行)。`channel` 沿用 1 基编号, `link` 是通道名 (`CAN1`/`CAN2`/`can0`),
+/// `direction` 为 `rx` (接收) 或 `tx` (本地发送)。
+const HEADER: &str = "time,unix_ms,channel,link,direction,id,id_hex,extended,remote,dlc,data\n";
 /// 周期性 flush 间隔, 降低掉电丢数据范围。
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -79,6 +80,8 @@ impl Recorder {
     }
 
     /// 追加一帧; `link` 为通道名 (`CAN1`/`CAN2`/`can0`)。
+    ///
+    /// `frame.tx` 决定 `direction` 列: 接收帧写 `rx`, 本地发送帧写 `tx`。
     pub fn write(&mut self, frame: &FrameDto, link: &str) -> std::io::Result<()> {
         let time = Local
             .timestamp_millis_opt(frame.time_ms as i64)
@@ -90,12 +93,14 @@ impl Recorder {
         } else {
             format!("0x{:03X}", frame.id)
         };
+        let direction = if frame.tx { "tx" } else { "rx" };
         writeln!(
             self.writer,
-            "{time},{},{},{},{},{},{},{},{},{}",
+            "{time},{},{},{},{},{},{},{},{},{},{}",
             frame.time_ms,
             frame.channel + 1,
             link,
+            direction,
             frame.id,
             id_hex,
             u8::from(frame.extended),
@@ -156,11 +161,27 @@ mod tests {
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], HEADER.trim_end());
-        assert!(lines[1].contains(",1,CAN1,291,0x123,0,0,3,01 02 03"));
+        assert!(lines[1].contains(",1,CAN1,rx,291,0x123,0,0,3,01 02 03"));
         assert!(lines[2].contains(&format!(
-            ",3,can0,{},0x01ABCDEF,1,0,3,AA BB CC",
+            ",3,can0,rx,{},0x01ABCDEF,1,0,3,AA BB CC",
             0x01AB_CDEF
         )));
+    }
+
+    #[test]
+    fn writes_tx_direction_for_sent_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::create(dir.path(), 0).unwrap();
+        let mut sent = frame(3, 0, false, "AA");
+        sent.tx = true;
+        recorder.write(&sent, "CAN1").unwrap();
+        let summary = recorder.finish().unwrap();
+        let content = std::fs::read_to_string(dir.path().join(&summary.name)).unwrap();
+        assert!(
+            content.starts_with("time,unix_ms,channel,link,direction,id"),
+            "{content}"
+        );
+        assert!(content.contains(",1,CAN1,tx,291,0x123,"), "{content}");
     }
 
     #[test]
