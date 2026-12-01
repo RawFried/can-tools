@@ -557,3 +557,14 @@ A `dbc` event is broadcast after `POST /api/dbc/{channel}` and `DELETE /api/dbc/
 unchanged and does not contain DBC state. `frames` events (and the snapshot buffer) may contain
 sent frames with `tx: true` alongside received frames. Status is also pushed at least once per
 second while frames flow. Clients should reconnect with backoff when the socket closes.
+
+`frames` events are coalesced: the worker broadcasts accumulated frames at most every 30 ms, or
+immediately once 1024 frames are pending. A single message therefore normally carries a batch of
+frames rather than one, and the server pushes far fewer WebSocket messages than the frame rate.
+Frame order is preserved, and the shared live buffer (`snapshot`, `GET /api/frames`) is appended
+atomically per batch, so it may trail the bus by up to one flush interval. `POST /api/frames/clear`
+discards frames that have not been broadcast yet.
+
+Clients that cannot render every frame should keep the full buffer and thin the display (for
+example render only the newest frames each animation frame), instead of slowing the socket down:
+TCP backpressure otherwise accumulates latency and the broadcast channel starts skipping events.
