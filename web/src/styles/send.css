@@ -7,7 +7,7 @@
 }
 
 /* 首列 196px：容纳「SOCKET · CAN-DEBUG9」（15 字符接口名）与
-   「USB · CAN2（只听）」；定宽避免切换通道时列宽跳动 */
+   「USB · CAN2（监控）」；定宽避免切换通道时列宽跳动 */
 .send-row {
   display: grid;
   grid-template-columns: 196px 132px 150px minmax(160px, 1fr) 64px auto auto;

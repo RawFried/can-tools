@@ -14,7 +14,7 @@ export * from './dbc-types';
 export const BAUDS = ['5k', '10k', '20k', '50k', '100k', '125k', '250k', '500k', '800k', '1000k'] as const;
 export type Baud = typeof BAUDS[number];
 
-export const MODES = ['normal', 'listen_only', 'self_test'] as const;
+export const MODES = ['normal', 'monitor', 'self_test'] as const;
 export type CanMode = typeof MODES[number];
 
 export type FilterMode = 0 | 1 | 2;

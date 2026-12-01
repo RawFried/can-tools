@@ -59,7 +59,7 @@ pub struct ChannelStatus {
     pub running: bool,
     /// 当前波特率 (仅 USB)。
     pub baud: Option<BaudRate>,
-    /// 当前工作模式 (仅 USB)。
+    /// 当前工作模式 (USB 固件模式, 或 SocketCAN 的应用层模式); 停止时为 `null`。
     pub mode: Option<CanMode>,
     /// 当前硬件滤波 (仅 USB)。
     pub filter: Option<HardwareFilter>,

@@ -194,7 +194,10 @@ pub struct StartConfig {
     /// 要启动/重启的 SocketCAN 链路 (各带可选速率与区间)。
     #[serde(default)]
     pub socketcan: Vec<SocketCanConfig>,
-    /// 工作模式 (仅作用于 USB 通道)。
+    /// 工作模式, 作用于本次启动的所有通道。
+    ///
+    /// USB 通道把 `monitor` 传给固件 (只听/不产生 ACK); SocketCAN 链路只做
+    /// 应用层限制 (拒绝发送)。`self_test` 仅适用于 USB 通道。
     #[serde(default)]
     pub mode: CanMode,
 }
@@ -211,6 +214,11 @@ impl StartConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.usb.is_empty() && self.socketcan.is_empty() {
             return Err("至少选择一个 USB 通道或 SocketCAN 链路".to_string());
+        }
+        if self.mode == CanMode::SelfTest && !self.socketcan.is_empty() {
+            return Err(
+                "自测模式仅适用于 USB 通道; SocketCAN 链路请改用正常或监控模式".to_string(),
+            );
         }
         let mut usb_indices: Vec<u8> = Vec::new();
         for entry in &self.usb {
@@ -692,8 +700,24 @@ mod tests {
         assert_eq!(config.socketcan[1].bitrate, None);
         assert!(config.socketcan[1].software_filters.is_empty());
         assert_eq!(config.socketcan[1].bitrate_or_default(), 500_000);
-        assert_eq!(config.mode, CanMode::ListenOnly);
+        assert_eq!(config.mode, CanMode::Monitor);
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn monitor_mode_accepts_legacy_listen_only_name() {
+        let config: StartConfig =
+            serde_json::from_str(r#"{"usb":[{"index":0,"baud":"500k"}],"mode":"listen_only"}"#)
+                .unwrap();
+        assert_eq!(config.mode, CanMode::Monitor);
+    }
+
+    #[test]
+    fn self_test_mode_rejects_socketcan_links() {
+        let body = r#"{"socketcan":[{"name":"can0"}],"mode":"self_test"}"#;
+        let config: StartConfig = serde_json::from_str(body).unwrap();
+        let error = config.validate().unwrap_err();
+        assert!(error.contains("自测模式仅适用于 USB"), "{error}");
     }
 
     #[test]

@@ -18,7 +18,7 @@ fn open_configure_and_close() {
     let mut can = device::open(0).expect("打开设备失败");
     let filter = HardwareFilter::default();
     for channel in 0..2u8 {
-        can.init_can(channel, BaudRate::Kbps500, CanMode::ListenOnly, &filter)
+        can.init_can(channel, BaudRate::Kbps500, CanMode::Monitor, &filter)
             .expect("初始化通道失败");
         can.start_can(channel).expect("启动通道失败");
     }

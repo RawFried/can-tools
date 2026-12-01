@@ -43,7 +43,7 @@ Hex values in JSON are plain unsigned integers (not strings). The UI is responsi
      "software_filters": [],
      "metrics": {"rx_frames": 0, "rx_rate": 0.0, "bus_load": null}},
     {"index": 2, "source": "socketcan", "name": "can0", "running": true, "baud": null,
-     "mode": null, "filter": null, "bitrate": 500000, "state": "up",
+     "mode": "normal", "filter": null, "bitrate": 500000, "state": "up",
      "software_filters": [{"extended": false, "start": 512, "end": 767}],
      "metrics": {"rx_frames": 512, "rx_rate": 87.2, "bus_load": 5.02}}
   ],
@@ -81,7 +81,9 @@ Hex values in JSON are plain unsigned integers (not strings). The UI is responsi
 - `state` is `up`/`down` from the sysfs `flags` `IFF_UP` bit, or `unknown` when sysfs does not show
   the interface (for example a `vcan0` created inside a new network namespace). It is `null` for USB.
 - `baud` is one of `5k`, `10k`, `20k`, `50k`, `100k`, `125k`, `250k`, `500k`, `800k`, `1000k`.
-- `mode` is one of `normal`, `listen_only`, `self_test` (USB only).
+- `mode` is one of `normal`, `monitor`, `self_test`. USB channels report the firmware mode; SocketCAN
+  links report the application-level mode (`monitor` rejects sends, `self_test` is not allowed).
+  Stopped channels report `null`.
 - `filter` (hardware acceptance filter) exists for USB channels only; SocketCAN links report
   `null` and their bitrate/timing is configured by the kernel interface itself.
 - `filter.mode` is `0` (accept all), `1` (single filter) or `2` (dual filter). The
@@ -287,10 +289,15 @@ Re-applying while running restarts the selected channels/links; unselected chann
   characters of `[A-Za-z0-9_.-]`, `bitrate` is optional (default `500000`, allowed
   `1000`–`1000000`), `software_filters` is optional, duplicate names are ignored (first entry wins)
   and at most 8 links may be started per request.
-- `mode` applies to **all** USB channels; SocketCAN links have no hardware acceptance filter and
-  keep the timing configured on the kernel interface (`bitrate`/`state` in the status object report
-  it). Filters are validated per channel: at most 16 ranges, each range legal for its
-  standard/extended flag, and `filter.mode` must be `0`/`1`/`2`.
+- `mode` is one of `normal`, `monitor`, `self_test` and applies to every channel started by the
+  request. `monitor` means receive-only: USB channels switch the controller to listen-only (no ACK),
+  while SocketCAN links enforce it in the application layer (sends are rejected). `self_test` is
+  USB-only and is rejected for SocketCAN links. The legacy name `listen_only` is still accepted on
+  input.
+- SocketCAN links have no hardware acceptance filter and keep the timing configured on the kernel
+  interface (`bitrate`/`state` in the status object report it). Filters are validated per channel:
+  at most 16 ranges, each range legal for its standard/extended flag, and `filter.mode` must be
+  `0`/`1`/`2`.
 - Interfaces that do not support bitrate configuration (e.g. `vcan`) still get enabled; the
   `EOPNOTSUPP` from setting the bitrate is ignored. Their status keeps `bitrate: null`.
 - Error cases: both lists empty → `至少选择一个 USB 通道或 SocketCAN 链路`; duplicate USB index →
@@ -332,7 +339,7 @@ Updates filtering on **already running** channels, one entry per channel:
 - `software_filters` replaces that channel's ranges immediately (empty list = accept everything);
   other channels keep their own ranges. At most 16 ranges per channel.
 - If only software filters changed, no USB I/O is performed.
-- The request also accepts listen-only channels (they still receive/filter).
+- The request also accepts monitor-mode channels (they still receive/filter).
 
 Response: `{"ok": true, "status": { ... }}`
 
@@ -355,8 +362,9 @@ Response: `{"ok": true, "status": { ... }}`
 
 Sends one CAN frame on a running channel or link. For USB the device must be open and the target
 channel started (for example with `mode: "self_test"` to see the frame loop back into the receiver);
-USB listen-only channels reject sends. SocketCAN links are not subject to the listen-only mode and
-any error reported by the kernel is returned as a Chinese message.
+channels in `monitor` mode reject sends on both USB and SocketCAN (USB uses the controller
+listen-only mode, so it does not ACK either). Any error reported by the kernel is returned as a
+Chinese message.
 
 ```json
 {
@@ -549,3 +557,14 @@ A `dbc` event is broadcast after `POST /api/dbc/{channel}` and `DELETE /api/dbc/
 unchanged and does not contain DBC state. `frames` events (and the snapshot buffer) may contain
 sent frames with `tx: true` alongside received frames. Status is also pushed at least once per
 second while frames flow. Clients should reconnect with backoff when the socket closes.
+
+`frames` events are coalesced: the worker broadcasts accumulated frames at most every 30 ms, or
+immediately once 1024 frames are pending. A single message therefore normally carries a batch of
+frames rather than one, and the server pushes far fewer WebSocket messages than the frame rate.
+Frame order is preserved, and the shared live buffer (`snapshot`, `GET /api/frames`) is appended
+atomically per batch, so it may trail the bus by up to one flush interval. `POST /api/frames/clear`
+discards frames that have not been broadcast yet.
+
+Clients that cannot render every frame should keep the full buffer and thin the display (for
+example render only the newest frames each animation frame), instead of slowing the socket down:
+TCP backpressure otherwise accumulates latency and the broadcast channel starts skipping events.

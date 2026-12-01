@@ -28,6 +28,10 @@ const USB_CHANNELS: u8 = 2;
 const USB_READ_BATCH: usize = 8;
 /// 单条 SocketCAN 链路每轮最多读取的帧数。
 const LINK_READ_BATCH: usize = 64;
+/// 帧事件合并时间片: 同一时间片内收到的帧随一次广播发出, 降低 WebSocket 消息频率。
+const FRAME_FLUSH_INTERVAL: Duration = Duration::from_millis(30);
+/// 帧事件合并上限: 积压到该数量时立即广播, 避免高负载下显示延迟继续增长。
+const FRAME_FLUSH_MAX: usize = 1024;
 /// SocketCAN 链路的第一个通道 id。
 const FIRST_LINK_ID: u8 = 2;
 
@@ -44,6 +48,8 @@ struct Slot {
     /// 配置时请求的速率 (bps); sysfs 不可见时用于总线负载估算。
     configured_bitrate: Option<u64>,
     state: Option<String>,
+    /// 应用层工作模式; 仅 SocketCAN 需要保存 (USB 从 [`CanChannel::config`] 读取)。
+    mode: Option<CanMode>,
     software_filters: Vec<SoftwareFilter>,
     metrics: ChannelMetricsState,
 }
@@ -58,6 +64,7 @@ impl Slot {
             bitrate: None,
             configured_bitrate: None,
             state: None,
+            mode: None,
             software_filters: Vec::new(),
             metrics: ChannelMetricsState::default(),
         }
@@ -72,6 +79,7 @@ impl Slot {
             bitrate,
             configured_bitrate: None,
             state: Some(state),
+            mode: None,
             software_filters: Vec::new(),
             metrics: ChannelMetricsState::default(),
         }
@@ -157,6 +165,10 @@ pub(crate) struct Worker {
     rate_frames: u64,
     last_status: Instant,
     last_close: Option<Instant>,
+    /// 尚未广播的接收/发送帧; 由 [`Self::flush_frames`] 成批写入共享缓冲。
+    pending_frames: Vec<FrameDto>,
+    /// 上一次帧广播时间, 用于按 [`FRAME_FLUSH_INTERVAL`] 合并。
+    last_flush: Instant,
 }
 
 impl Worker {
@@ -174,6 +186,8 @@ impl Worker {
             rate_frames: 0,
             last_status: Instant::now(),
             last_close: None,
+            pending_frames: Vec::new(),
+            last_flush: Instant::now(),
         }
     }
 
@@ -198,6 +212,7 @@ impl Worker {
                 }
             }
             self.poll_frames();
+            self.flush_frames(false);
             self.publish_periodic();
         }
     }
@@ -237,6 +252,8 @@ impl Worker {
                 send(reply, result);
             }
             Command::ClearFrames { reply } => {
+                /* 先丢弃尚未广播的帧, 避免清空后又被旧帧回填 */
+                self.pending_frames.clear();
                 self.shared.clear_frames();
                 self.stats = Stats::default();
                 self.stats.recorded_frames = self.recorder.as_ref().map_or(0, Recorder::frames);
@@ -571,6 +588,7 @@ impl Worker {
             self.refresh_links(false);
             // 已运行的链路重新出现在请求中 = 关闭后重开。
             self.slots[index].channel = None;
+            self.slots[index].mode = None;
             self.slots[index].metrics.reset();
             match SocketCanLink::open(name) {
                 Ok(link) => {
@@ -580,6 +598,7 @@ impl Worker {
                     slot.bitrate = bitrate;
                     slot.configured_bitrate = Some(requested_bps);
                     slot.state = Some(state);
+                    slot.mode = Some(config.mode);
                     slot.software_filters = entry.software_filters.clone();
                     slot.channel = Some(Box::new(link));
                     started_links.push(index);
@@ -624,6 +643,7 @@ impl Worker {
         }
         for &index in links {
             self.slots[index].channel = None;
+            self.slots[index].mode = None;
             self.slots[index].metrics.reset();
         }
     }
@@ -676,6 +696,7 @@ impl Worker {
                 stopped.push(format!("CAN{}", channel + 1));
             } else {
                 self.slots[index].channel = None;
+                self.slots[index].mode = None;
                 self.slots[index].metrics.reset();
                 stopped.push(name);
             }
@@ -796,14 +817,14 @@ impl Worker {
         else {
             return Err(self.send_not_running_error(channel));
         };
-        if let ChannelConfig::Usb {
-            mode: CanMode::ListenOnly,
-            ..
-        } = config
-        {
-            return Err(format!("CAN{} 处于只听模式, 不能发送", channel + 1));
-        }
         let name = self.slots[index].name.clone();
+        let mode = match config {
+            ChannelConfig::Usb { mode, .. } => mode,
+            ChannelConfig::SocketCan { .. } => self.slots[index].mode.unwrap_or(CanMode::Normal),
+        };
+        if mode == CanMode::Monitor {
+            return Err(format!("{name} 处于监控模式, 不能发送"));
+        }
         let write_result = self.slots[index]
             .channel
             .as_mut()
@@ -823,7 +844,7 @@ impl Worker {
         self.seq += 1;
         let dto = FrameDto::sent(self.seq, now_ms(), channel, &frame);
         self.record_frame(&dto, &name);
-        self.shared.push_frames(vec![dto]);
+        self.queue_frames(vec![dto]);
         self.publish_status();
         let detail = if frame.remote {
             "远程帧".to_string()
@@ -951,7 +972,34 @@ impl Worker {
             let link = self.channel_name(channel);
             self.ingest(channel, &link, &frame, now, &mut batch);
         }
-        self.shared.push_frames(batch);
+        self.queue_frames(batch);
+    }
+
+    /// 累积待广播帧; 达到数量上限时立即广播, 否则等时间片到期由 [`Self::flush_frames`] 发出。
+    ///
+    /// 合并广播把 WebSocket 消息频率从「每 2ms 一轮」降到约 33 条/秒, 同时不改变
+    /// 共享缓冲内容: 缓冲区在广播时才追加, 顺序与接收顺序一致。
+    fn queue_frames(&mut self, frames: Vec<FrameDto>) {
+        if frames.is_empty() {
+            return;
+        }
+        self.pending_frames.extend(frames);
+        if self.pending_frames.len() >= FRAME_FLUSH_MAX {
+            self.flush_frames(true);
+        }
+    }
+
+    /// 把累积帧写入共享缓冲并广播; `force` 为 false 时只在时间片到期后发送。
+    fn flush_frames(&mut self, force: bool) {
+        if self.pending_frames.is_empty() {
+            return;
+        }
+        if !force && self.last_flush.elapsed() < FRAME_FLUSH_INTERVAL {
+            return;
+        }
+        self.last_flush = Instant::now();
+        let frames = std::mem::take(&mut self.pending_frames);
+        self.shared.push_frames(frames);
     }
 
     /// 通道 id → 展示/录制用名字。
@@ -1123,6 +1171,8 @@ impl Worker {
 
     fn shutdown(&mut self) {
         self.finish_recording();
+        /* 已收到但还没到广播时间片的帧先发给前端, 避免关机时丢最后一小段 */
+        self.flush_frames(true);
         if let Some(mut bus) = self.usb.take() {
             let _ = bus.close();
         }
@@ -1205,7 +1255,7 @@ fn slot_status(slot: &Slot) -> ChannelStatus {
             name: slot.name.clone(),
             running: true,
             baud: None,
-            mode: None,
+            mode: slot.mode,
             filter: None,
             /* 运行中接口的速率/状态优先取注册表(sysfs 刷新), 缺失时回退打开时快照与配置请求速率。 */
             bitrate: slot.bitrate.or(bitrate).or(slot.configured_bitrate),
@@ -1265,7 +1315,7 @@ fn bus_load_percent(bits_per_second: f64, bitrate_bps: u64) -> f64 {
 fn mode_label(mode: CanMode) -> &'static str {
     match mode {
         CanMode::Normal => "正常模式",
-        CanMode::ListenOnly => "只听模式",
+        CanMode::Monitor => "监控模式",
         CanMode::SelfTest => "自测模式",
     }
 }
@@ -1388,6 +1438,7 @@ mod tests {
             bitrate: None,
             configured_bitrate: None,
             state: Some("up".to_string()),
+            mode: None,
             software_filters: vec![SoftwareFilter {
                 extended: false,
                 start: 0x200,
@@ -1464,6 +1515,7 @@ mod tests {
             bitrate: Some(500_000),
             configured_bitrate: None,
             state: Some("down".to_string()),
+            mode: None,
             software_filters: vec![SoftwareFilter {
                 extended: false,
                 start: 0x100,
@@ -1668,11 +1720,13 @@ mod tests {
             bitrate: None,
             configured_bitrate: None,
             state: Some("up".to_string()),
+            mode: None,
             software_filters: Vec::new(),
             metrics: ChannelMetricsState::default(),
         });
 
         worker.poll_frames();
+        worker.flush_frames(true);
         assert_eq!(worker.stats.rx_frames, 1);
         assert_eq!(worker.stats.recorded_frames, 1);
         assert_eq!(worker.shared.frames().len(), 1);
@@ -1687,6 +1741,7 @@ mod tests {
                 data: "DE AD".to_string(),
             })
             .unwrap();
+        worker.flush_frames(true);
         assert_eq!(*written.lock().unwrap(), vec![0x321]);
         assert_eq!(worker.stats.tx_frames, 1);
         // 发送帧回显到实时缓冲并标记 tx, 但不计入接收统计。
@@ -1711,5 +1766,93 @@ mod tests {
         assert!(status.channels[2].running);
         assert_eq!(status.channels[2].bitrate, Some(500_000));
         assert_eq!(status.channels[2].state.as_deref(), Some("up"));
+        assert_eq!(status.channels[2].mode, None);
+    }
+
+    #[test]
+    fn frames_are_batched_until_flush_interval() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut worker = test_worker(directory.path());
+        let fake = FakeChannel::new(
+            "can0",
+            ChannelSource::SocketCan,
+            ChannelConfig::SocketCan {
+                bitrate: Some(500_000),
+                state: "up".to_string(),
+            },
+            vec![frame(0x10), frame(0x11)],
+        );
+        worker.slots.push(Slot {
+            id: 2,
+            source: ChannelSource::SocketCan,
+            name: "can0".to_string(),
+            channel: Some(Box::new(fake)),
+            bitrate: None,
+            configured_bitrate: None,
+            state: Some("up".to_string()),
+            mode: None,
+            software_filters: Vec::new(),
+            metrics: ChannelMetricsState::default(),
+        });
+        let mut events = worker.shared.subscribe();
+
+        // 时间片未到: 只累积, 不广播也不进共享缓冲。
+        worker.poll_frames();
+        assert!(worker.shared.frames().is_empty());
+        assert!(events.try_recv().is_err());
+
+        // 强制广播: 整批帧随一个事件发出, 顺序不变。
+        worker.flush_frames(true);
+        let frames = worker.shared.frames();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].id, 0x10);
+        assert_eq!(frames[1].id, 0x11);
+        match events.try_recv().expect("应广播一次帧事件") {
+            crate::state::Event::Frames { frames } => assert_eq!(frames.len(), 2),
+            _ => panic!("首个事件应为 frames"),
+        }
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn monitor_mode_blocks_socketcan_sends() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut worker = test_worker(directory.path());
+        let fake = FakeChannel::new(
+            "can0",
+            ChannelSource::SocketCan,
+            ChannelConfig::SocketCan {
+                bitrate: Some(500_000),
+                state: "up".to_string(),
+            },
+            vec![],
+        );
+        let written = Arc::clone(&fake.written);
+        worker.slots.push(Slot {
+            id: 2,
+            source: ChannelSource::SocketCan,
+            name: "can0".to_string(),
+            channel: Some(Box::new(fake)),
+            bitrate: None,
+            configured_bitrate: None,
+            state: Some("up".to_string()),
+            mode: Some(CanMode::Monitor),
+            software_filters: Vec::new(),
+            metrics: ChannelMetricsState::default(),
+        });
+
+        let error = worker
+            .send_frame(&SendFrameRequest {
+                channel: 2,
+                id: 0x321,
+                extended: false,
+                remote: false,
+                dlc: Some(0),
+                data: String::new(),
+            })
+            .unwrap_err();
+        assert!(error.contains("监控模式"), "{error}");
+        assert!(written.lock().unwrap().is_empty());
+        assert_eq!(worker.stats.tx_frames, 0);
     }
 }

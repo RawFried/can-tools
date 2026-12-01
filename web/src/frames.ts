@@ -11,6 +11,12 @@ import type { FrameDto } from './types';
 /** 实时报文显示方式：流水线逐行滚动，或按 ID 汇总最新值并高亮变化字节。 */
 export type FrameMode = 'stream' | 'changes';
 
+/** 流水线模式每秒最多上屏的行数；再多也读不完，超出部分只留在缓冲里。 */
+const DISPLAY_ROWS_PER_SEC = 240;
+
+/** 待渲染队列硬上限：持续超载时丢弃最旧的待渲染帧，保证显示延迟有界。 */
+const PENDING_CAP = 2000;
+
 interface LatestEntry {
   frame: FrameDto;
   row: HTMLTableRowElement | null;
@@ -51,8 +57,47 @@ export function acceptFrames(frames: FrameDto[]): void {
     updateStrip();
     return;
   }
-  for (const f of frames) state.pending.push(f);
+  queuePending(frames);
   scheduleFlush();
+}
+
+/** 待渲染入队；超过上限时丢弃最旧的帧并计数，避免显示延迟随积压无限增长。 */
+function queuePending(frames: readonly FrameDto[]): void {
+  const total = state.pending.length + frames.length;
+  if (total <= PENDING_CAP) {
+    for (const f of frames) state.pending.push(f);
+    return;
+  }
+  const excess = total - PENDING_CAP;
+  const dropQueued = Math.min(excess, state.pending.length);
+  if (dropQueued > 0) {
+    state.pending.splice(0, dropQueued);
+    state.displayDropped += dropQueued;
+  }
+  const skipIncoming = excess - dropQueued;
+  if (skipIncoming > 0) state.displayDropped += skipIncoming;
+  for (let i = skipIncoming; i < frames.length; i += 1) state.pending.push(frames[i]);
+}
+
+/**
+ * 上屏行数配额：按经过时间补充令牌，返回本批允许上屏的行数。
+ *
+ * 表格只是给人看的，240 行/秒已远超可读速度；低于该速率时行为与不限流一致，
+ * 高于该速率时按比例抽样，被跳过的帧仍留在 `state.buffer` 里。
+ */
+let rowTokens = DISPLAY_ROWS_PER_SEC;
+let rowTokensAt = performance.now();
+
+function takeRowBudget(wanted: number): number {
+  const now = performance.now();
+  rowTokens = Math.min(
+    DISPLAY_ROWS_PER_SEC,
+    rowTokens + ((now - rowTokensAt) / 1000) * DISPLAY_ROWS_PER_SEC,
+  );
+  rowTokensAt = now;
+  const granted = Math.min(wanted, Math.floor(rowTokens));
+  rowTokens -= granted;
+  return granted;
 }
 
 let flushReq = false;
@@ -77,9 +122,17 @@ function flushRows(): void {
   if (frameMode === 'changes') {
     flushLatest(batch);
   } else {
-    const frag = document.createDocumentFragment();
+    /* 先按过滤器筛出可见帧，再按配额只保留最新的若干行上屏；其余计入跳过数。 */
+    const visible: FrameDto[] = [];
     for (const f of batch) {
-      if (matchesFilter(f)) frag.appendChild(buildRow(f));
+      if (matchesFilter(f)) visible.push(f);
+    }
+    const budget = takeRowBudget(visible.length);
+    const skipped = visible.length - budget;
+    if (skipped > 0) state.displayDropped += skipped;
+    const frag = document.createDocumentFragment();
+    for (let i = skipped; i < visible.length; i += 1) {
+      frag.appendChild(buildRow(visible[i]));
     }
     if (frag.childNodes.length > 0) els.framesBody.appendChild(frag);
     trimRows();
@@ -291,6 +344,9 @@ function maybeScroll(): void {
 export function clearLocalFrames(): void {
   state.buffer.length = 0;
   state.pending.length = 0;
+  state.displayDropped = 0;
+  rowTokens = DISPLAY_ROWS_PER_SEC;
+  rowTokensAt = performance.now();
   state.pausedHidden = 0;
   latest.clear();
   els.pausedCount.textContent = '0';

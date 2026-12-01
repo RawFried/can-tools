@@ -115,6 +115,7 @@ function handleWsText(text: string): void {
       applyStatus(msg.status);
       state.buffer = msg.frames.slice(-BUFFER_CAP);
       state.pending.length = 0;
+      state.displayDropped = 0;
       state.pausedHidden = 0;
       els.pausedCount.textContent = '0';
       applySignalSnapshot(msg.dbcs, msg.frames);
