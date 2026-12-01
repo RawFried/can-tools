@@ -43,6 +43,7 @@ function frame(data: string, dlc = 8): FrameDto {
     id: 0x123,
     extended: false,
     remote: false,
+    tx: false,
     dlc,
     data,
   };
