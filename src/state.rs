@@ -423,6 +423,7 @@ mod tests {
             id: 0x123,
             extended: false,
             remote: false,
+            tx: false,
             dlc: 0,
             data: String::new(),
         }

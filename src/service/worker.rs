@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::can::socketcan::{self, SocketCanLink};
 use crate::can::types::{
-    CanFrame, CanMode, ChannelSource, FilterUpdateRequest, LinkList, SendFrameRequest,
+    CanFrame, CanMode, ChannelSource, FilterUpdateRequest, FrameDto, LinkList, SendFrameRequest,
     SocketCanConfig, SocketCanLinkInfo, SoftwareFilter, StartConfig, UsbChannelConfig, MAX_CHANNEL,
 };
 use crate::can::Error;
@@ -819,6 +819,10 @@ impl Worker {
             return Err(format!("发送到 SocketCAN 链路 {name} 失败: {error}"));
         }
         self.stats.tx_frames += 1;
+        // 发送结果回显到实时报文: 占用接收序号但不计入 rx 统计, 也不写入录制。
+        self.seq += 1;
+        let dto = FrameDto::sent(self.seq, now_ms(), channel, &frame);
+        self.shared.push_frames(vec![dto]);
         self.publish_status();
         let detail = if frame.remote {
             "远程帧".to_string()
@@ -1676,6 +1680,13 @@ mod tests {
             .unwrap();
         assert_eq!(*written.lock().unwrap(), vec![0x321]);
         assert_eq!(worker.stats.tx_frames, 1);
+        // 发送帧回显到实时缓冲并标记 tx, 但不计入接收统计。
+        let frames = worker.shared.frames();
+        assert_eq!(frames.len(), 2);
+        assert!(frames[1].tx);
+        assert_eq!(frames[1].id, 0x321);
+        assert_eq!(frames[1].data, "DE AD");
+        assert_eq!(worker.stats.rx_frames, 1);
         assert_eq!(worker.slots[0].id, 0);
         assert_eq!(worker.slots[1].id, 1);
         // 运行中的 SocketCAN 状态来自通道配置。

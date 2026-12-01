@@ -128,6 +128,8 @@ export interface FrameDto {
   id: number;
   extended: boolean;
   remote: boolean;
+  /** 本地发送帧标记：true 表示由本程序写出，而非从总线接收。 */
+  tx: boolean;
   dlc: number;
   data: string;
 }
@@ -264,6 +266,7 @@ function parseFrameDto(o: Record<string, unknown>): FrameDto {
     id: numOr(o['id'], 0),
     extended: o['extended'] === true,
     remote: o['remote'] === true,
+    tx: o['tx'] === true,
     dlc: numOr(o['dlc'], 0),
     data: strOr(o['data'], ''),
   };

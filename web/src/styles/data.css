@@ -208,6 +208,19 @@ td.c-type {
   font-size: 0.78rem;
   color: var(--ui-ink-2);
 }
+/* 发送帧：类型格前置 TX 实心标签（与“变化字节”共用信号色） */
+td.c-type .tx-tag {
+  display: inline-block;
+  margin-right: 0.35rem;
+  padding: 0 0.28rem;
+  font-family: var(--ui-font-ui);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.45;
+  background: var(--ui-signal);
+  color: var(--ui-on-signal);
+}
 td.c-data {
   letter-spacing: 0.03em;
   white-space: pre;

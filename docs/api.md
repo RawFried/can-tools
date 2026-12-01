@@ -129,6 +129,7 @@ Hex values in JSON are plain unsigned integers (not strings). The UI is responsi
   "id": 291,
   "extended": false,
   "remote": false,
+  "tx": false,
   "dlc": 8,
   "data": "11 22 33 44 55 66 77 88"
 }
@@ -137,7 +138,10 @@ Hex values in JSON are plain unsigned integers (not strings). The UI is responsi
 `time_ms` is the host receive time in UNIX milliseconds. `channel` is the routing id of the source:
 `0`/`1` for USB, `2`–`65` for SocketCAN links. `device_ts` is the raw 32-bit counter reported by the
 USB device (`0` for SocketCAN frames). `data` is uppercase hex separated by single spaces (empty
-string when `dlc` is 0).
+string when `dlc` is 0). `tx` is `true` for frames written by `POST /api/send`: they are pushed into
+the live buffer and streamed to WebSocket clients so the UI can show them, but they are not counted
+as received frames (`stats.rx_frames`/`stats.rx_rate`) and are not written to recordings. `seq` stays
+strictly increasing across received and sent frames.
 
 ## DBC definition object
 
@@ -370,8 +374,11 @@ any error reported by the kernel is returned as a Chinese message.
   `0x` prefixes; at most 8 bytes.
 - `dlc` is optional. For data frames it must equal the byte count; for remote frames it may be
   0–8 and `data` must be empty.
-- Recording captures received frames; a frame sent in normal mode is not echoed unless the
-  bus/device loops it back.
+- A successfully sent frame is pushed into the live frame buffer with `tx: true` and broadcast as a
+  normal `frames` event, so it appears in the frame list even when the bus does not loop it back.
+  Sent frames are not added to recordings and do not change `stats.rx_frames`/`stats.rx_rate`; only
+  frames received from the bus are recorded. A device or bus that echoes the frame (for example
+  `self_test` mode) produces an additional received frame with `tx: false`.
 
 Response: `{"ok": true, "status": { ... }}`
 
@@ -536,5 +543,6 @@ Event variants:
 
 A `dbc` event is broadcast after `POST /api/dbc/{channel}` and `DELETE /api/dbc/{channel}`
 (`dbc: null` for the latter). Each channel has an independent definition; the `status` object is
-unchanged and does not contain DBC state. Status is also pushed at least once per second while
-frames flow. Clients should reconnect with backoff when the socket closes.
+unchanged and does not contain DBC state. `frames` events (and the snapshot buffer) may contain
+sent frames with `tx: true` alongside received frames. Status is also pushed at least once per
+second while frames flow. Clients should reconnect with backoff when the socket closes.

@@ -77,6 +77,10 @@ pub struct FrameDto {
     pub extended: bool,
     /// 是否远程帧。
     pub remote: bool,
+    /// 是否为本地发送帧 (`true` 表示由本程序写出, 并非从总线接收)。
+    ///
+    /// 发送帧会进入实时缓冲供前端显示, 但不计入接收统计, 也不写入录制文件。
+    pub tx: bool,
     /// 数据长度。
     pub dlc: u8,
     /// 大写十六进制字节串, 以单个空格分隔; 无数据时为空串。
@@ -94,8 +98,17 @@ impl FrameDto {
             id: frame.id,
             extended: frame.extended,
             remote: frame.remote,
+            tx: false,
             dlc: frame.dlc,
             data: format_data(frame.data_bytes()),
+        }
+    }
+
+    /// 由本地发送帧构造前端帧 (`tx = true`), 用于把发送结果回显到实时报文。
+    pub fn sent(seq: u64, time_ms: u64, channel: u8, frame: &CanFrame) -> Self {
+        Self {
+            tx: true,
+            ..Self::new(seq, time_ms, channel, frame)
         }
     }
 }

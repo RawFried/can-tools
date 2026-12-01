@@ -120,13 +120,27 @@ function buildRow(f: FrameDto): HTMLTableRowElement {
   row.cells[2].appendChild(badge);
 
   row.cells[3].textContent = hexOf(f.id, f.extended ? 8 : 3);
-  const baseType = f.extended ? '扩展' : '标准';
-  row.cells[4].textContent = f.remote ? baseType + ' / 远程' : baseType;
+  renderTypeCell(row.cells[4], f);
   row.cells[5].textContent = String(f.dlc);
   row.cells[6].textContent = f.data.length > 0 ? f.data : '—';
 
   if (f.remote) row.classList.add('remote');
+  if (f.tx) row.classList.add('tx');
   return row;
+}
+
+/** 帧类型格：发送帧前置 TX 标签，远程帧沿用 `/ 远程` 后缀。 */
+function renderTypeCell(cell: HTMLTableCellElement, f: FrameDto): void {
+  const baseType = f.extended ? '扩展' : '标准';
+  const nodes: Node[] = [];
+  if (f.tx) {
+    const tag = document.createElement('span');
+    tag.className = 'tx-tag';
+    tag.textContent = 'TX';
+    nodes.push(tag);
+  }
+  nodes.push(document.createTextNode(f.remote ? baseType + ' / 远程' : baseType));
+  cell.replaceChildren(...nodes);
 }
 
 /** 渲染数据字节；与上一轮显示的字节比较，变化的字节加高亮。 */
@@ -162,9 +176,10 @@ function updateLatestRow(entry: LatestEntry): void {
   const f = entry.frame;
   row.cells[0].textContent = fmtInt(f.seq);
   row.cells[1].textContent = fmtClock(f.time_ms);
-  row.cells[4].textContent = f.remote ? (f.extended ? '扩展 / 远程' : '标准 / 远程') : f.extended ? '扩展' : '标准';
+  renderTypeCell(row.cells[4], f);
   row.cells[5].textContent = String(f.dlc);
   row.classList.toggle('remote', f.remote);
+  row.classList.toggle('tx', f.tx);
   entry.dataBytes = renderData(row.cells[6] as HTMLTableCellElement, f.data, entry.dataBytes);
 }
 
@@ -225,6 +240,7 @@ function matchesFilter(f: FrameDto): boolean {
     f.data,
     baseType,
     f.remote ? '远程' : '',
+    f.tx ? 'tx 发送' : '',
   ]
     .join(' ')
     .toLowerCase();

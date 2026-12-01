@@ -134,6 +134,7 @@ mod tests {
             id: if extended { 0x01AB_CDEF } else { 0x123 },
             extended,
             remote: false,
+            tx: false,
             dlc: 3,
             data: data.to_string(),
         }
