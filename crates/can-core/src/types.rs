@@ -129,8 +129,12 @@ pub enum CanMode {
     /// 正常收发。
     #[default]
     Normal,
-    /// 只听模式 (不产生 ACK)。
-    ListenOnly,
+    /// 监控模式 (只听: 只接收, 不应答/不发送)。
+    ///
+    /// USB 通道映射为固件的只听模式 (不产生 ACK); SocketCAN 链路在应用层
+    /// 拒绝发送, 内核接口本身不做应答控制。反序列化兼容旧名称 `listen_only`。
+    #[serde(alias = "listen_only")]
+    Monitor,
     /// 自发自收 (自测)。
     SelfTest,
 }
@@ -140,7 +144,7 @@ impl CanMode {
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Normal => 0,
-            Self::ListenOnly => 1,
+            Self::Monitor => 1,
             Self::SelfTest => 2,
         }
     }

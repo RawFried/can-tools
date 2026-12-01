@@ -190,18 +190,30 @@ function renderChannelState(st: StatusDto | null): void {
   els.channelState.textContent = isSocket && ifaceState !== 'up' ? '未启用' : '已停止';
 }
 
-/** USB 显示工作模式；SocketCAN 隐藏。未运行时保留用户当前选择。 */
+/** 所有通道都显示工作模式；自测仅 USB 可用。未运行时保留用户当前选择。 */
 function renderModeField(st: StatusDto | null): void {
   const key = state.channelKey;
-  const isUsb = key !== null && key.startsWith('usb:');
-  els.modeField.hidden = !isUsb;
-  if (!isUsb || key === null) return;
+  els.modeField.hidden = key === null;
+  if (key === null) return;
+  const isSocket = !key.startsWith('usb:');
+  const selfTest = document.querySelector<HTMLInputElement>(
+    'input[name="mode"][value="self_test"]'
+  );
+  if (selfTest) {
+    selfTest.disabled = isSocket;
+    if (isSocket && selfTest.checked) {
+      const normal = document.querySelector<HTMLInputElement>(
+        'input[name="mode"][value="normal"]'
+      );
+      if (normal) normal.checked = true;
+    }
+  }
   const ch = optionForKey(st, key)?.channel ?? null;
   if (ch === null || !ch.running || ch.mode === null) return;
   const radio = document.querySelector<HTMLInputElement>(
     'input[name="mode"][value="' + ch.mode + '"]'
   );
-  if (radio) radio.checked = true;
+  if (radio && !radio.disabled) radio.checked = true;
 }
 
 function selectedMode(): CanMode {
@@ -345,7 +357,7 @@ export async function startChannel(applyStatus: (st: StatusDto) => void): Promis
   const status = await applyConfig({
     usb: [],
     socketcan: [{ name, bitrate: bitrateFromLabel(rate), software_filters: ranges }],
-    mode: 'normal',
+    mode: selectedMode(),
   });
   if (status) applyStatus(status);
   toast('已启动 ' + option.label, 'success');

@@ -257,7 +257,7 @@ mod tests {
             acc_mask: 0xFFFF_FF00,
             mode: 2,
         };
-        let packet = encode_init(BaudRate::Kbps125, CanMode::ListenOnly, &filter);
+        let packet = encode_init(BaudRate::Kbps125, CanMode::Monitor, &filter);
         assert_eq!(packet[0], cmd::INIT_CAN);
         assert_eq!(u32::from_le_bytes(packet[4..8].try_into().unwrap()), 0x1234);
         assert_eq!(

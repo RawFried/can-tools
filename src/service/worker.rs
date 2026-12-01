@@ -44,6 +44,8 @@ struct Slot {
     /// 配置时请求的速率 (bps); sysfs 不可见时用于总线负载估算。
     configured_bitrate: Option<u64>,
     state: Option<String>,
+    /// 应用层工作模式; 仅 SocketCAN 需要保存 (USB 从 [`CanChannel::config`] 读取)。
+    mode: Option<CanMode>,
     software_filters: Vec<SoftwareFilter>,
     metrics: ChannelMetricsState,
 }
@@ -58,6 +60,7 @@ impl Slot {
             bitrate: None,
             configured_bitrate: None,
             state: None,
+            mode: None,
             software_filters: Vec::new(),
             metrics: ChannelMetricsState::default(),
         }
@@ -72,6 +75,7 @@ impl Slot {
             bitrate,
             configured_bitrate: None,
             state: Some(state),
+            mode: None,
             software_filters: Vec::new(),
             metrics: ChannelMetricsState::default(),
         }
@@ -571,6 +575,7 @@ impl Worker {
             self.refresh_links(false);
             // 已运行的链路重新出现在请求中 = 关闭后重开。
             self.slots[index].channel = None;
+            self.slots[index].mode = None;
             self.slots[index].metrics.reset();
             match SocketCanLink::open(name) {
                 Ok(link) => {
@@ -580,6 +585,7 @@ impl Worker {
                     slot.bitrate = bitrate;
                     slot.configured_bitrate = Some(requested_bps);
                     slot.state = Some(state);
+                    slot.mode = Some(config.mode);
                     slot.software_filters = entry.software_filters.clone();
                     slot.channel = Some(Box::new(link));
                     started_links.push(index);
@@ -624,6 +630,7 @@ impl Worker {
         }
         for &index in links {
             self.slots[index].channel = None;
+            self.slots[index].mode = None;
             self.slots[index].metrics.reset();
         }
     }
@@ -676,6 +683,7 @@ impl Worker {
                 stopped.push(format!("CAN{}", channel + 1));
             } else {
                 self.slots[index].channel = None;
+                self.slots[index].mode = None;
                 self.slots[index].metrics.reset();
                 stopped.push(name);
             }
@@ -796,14 +804,14 @@ impl Worker {
         else {
             return Err(self.send_not_running_error(channel));
         };
-        if let ChannelConfig::Usb {
-            mode: CanMode::ListenOnly,
-            ..
-        } = config
-        {
-            return Err(format!("CAN{} 处于只听模式, 不能发送", channel + 1));
-        }
         let name = self.slots[index].name.clone();
+        let mode = match config {
+            ChannelConfig::Usb { mode, .. } => mode,
+            ChannelConfig::SocketCan { .. } => self.slots[index].mode.unwrap_or(CanMode::Normal),
+        };
+        if mode == CanMode::Monitor {
+            return Err(format!("{name} 处于监控模式, 不能发送"));
+        }
         let write_result = self.slots[index]
             .channel
             .as_mut()
@@ -1199,7 +1207,7 @@ fn slot_status(slot: &Slot) -> ChannelStatus {
             name: slot.name.clone(),
             running: true,
             baud: None,
-            mode: None,
+            mode: slot.mode,
             filter: None,
             /* 运行中接口的速率/状态优先取注册表(sysfs 刷新), 缺失时回退打开时快照与配置请求速率。 */
             bitrate: slot.bitrate.or(bitrate).or(slot.configured_bitrate),
@@ -1259,7 +1267,7 @@ fn bus_load_percent(bits_per_second: f64, bitrate_bps: u64) -> f64 {
 fn mode_label(mode: CanMode) -> &'static str {
     match mode {
         CanMode::Normal => "正常模式",
-        CanMode::ListenOnly => "只听模式",
+        CanMode::Monitor => "监控模式",
         CanMode::SelfTest => "自测模式",
     }
 }
@@ -1382,6 +1390,7 @@ mod tests {
             bitrate: None,
             configured_bitrate: None,
             state: Some("up".to_string()),
+            mode: None,
             software_filters: vec![SoftwareFilter {
                 extended: false,
                 start: 0x200,
@@ -1458,6 +1467,7 @@ mod tests {
             bitrate: Some(500_000),
             configured_bitrate: None,
             state: Some("down".to_string()),
+            mode: None,
             software_filters: vec![SoftwareFilter {
                 extended: false,
                 start: 0x100,
@@ -1660,6 +1670,7 @@ mod tests {
             bitrate: None,
             configured_bitrate: None,
             state: Some("up".to_string()),
+            mode: None,
             software_filters: Vec::new(),
             metrics: ChannelMetricsState::default(),
         });
@@ -1694,5 +1705,48 @@ mod tests {
         assert!(status.channels[2].running);
         assert_eq!(status.channels[2].bitrate, Some(500_000));
         assert_eq!(status.channels[2].state.as_deref(), Some("up"));
+        assert_eq!(status.channels[2].mode, None);
+    }
+
+    #[test]
+    fn monitor_mode_blocks_socketcan_sends() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut worker = test_worker(directory.path());
+        let fake = FakeChannel::new(
+            "can0",
+            ChannelSource::SocketCan,
+            ChannelConfig::SocketCan {
+                bitrate: Some(500_000),
+                state: "up".to_string(),
+            },
+            vec![],
+        );
+        let written = Arc::clone(&fake.written);
+        worker.slots.push(Slot {
+            id: 2,
+            source: ChannelSource::SocketCan,
+            name: "can0".to_string(),
+            channel: Some(Box::new(fake)),
+            bitrate: None,
+            configured_bitrate: None,
+            state: Some("up".to_string()),
+            mode: Some(CanMode::Monitor),
+            software_filters: Vec::new(),
+            metrics: ChannelMetricsState::default(),
+        });
+
+        let error = worker
+            .send_frame(&SendFrameRequest {
+                channel: 2,
+                id: 0x321,
+                extended: false,
+                remote: false,
+                dlc: Some(0),
+                data: String::new(),
+            })
+            .unwrap_err();
+        assert!(error.contains("监控模式"), "{error}");
+        assert!(written.lock().unwrap().is_empty());
+        assert_eq!(worker.stats.tx_frames, 0);
     }
 }

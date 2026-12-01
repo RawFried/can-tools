@@ -44,12 +44,12 @@ function sourcePrefix(channel: ChannelStatusDto): string {
   return channel.source === 'socketcan' ? 'SOCKET │ ' : 'USB │ ';
 }
 
-/** 下拉框显示名：来源前缀 + 通道名（USB 为 CAN1/CAN2，SocketCAN 为 CAN0），只听模式加后缀。 */
+/** 下拉框显示名：来源前缀 + 通道名（USB 为 CAN1/CAN2，SocketCAN 为 CAN0），监控模式加后缀。 */
 function channelLabel(channel: ChannelStatusDto): string {
   return (
     sourcePrefix(channel) +
     channel.name +
-    (channel.mode === 'listen_only' ? '（只听）' : '')
+    (channel.mode === 'monitor' ? '（监控）' : '')
   );
 }
 
@@ -77,12 +77,12 @@ export function syncSendChannels(st: StatusDto): void {
     const option = document.createElement('option');
     option.value = String(channel.index);
     option.textContent = channelLabel(channel);
-    option.disabled = channel.mode === 'listen_only';
+    option.disabled = channel.mode === 'monitor';
     return option;
   });
   els.sendChannel.replaceChildren(...options);
 
-  const sendable = running.filter((channel) => channel.mode !== 'listen_only');
+  const sendable = running.filter((channel) => channel.mode !== 'monitor');
   let selected = sendable[0]?.index ?? running[0].index;
   if (previous !== '' && sendable.some((channel) => channel.index === Number(previous))) {
     selected = Number(previous);
@@ -142,7 +142,7 @@ export function updateSendControls(): void {
 
   let reason = '';
   if (running === null) reason = '请先在左侧选择并启动通道';
-  else if (running.mode === 'listen_only') reason = '只听模式不可发送';
+  else if (running.mode === 'monitor') reason = '监控模式不可发送';
   else if (id === null) reason = 'ID 无效或超出范围';
   else if (bytes === null) reason = '数据必须是 1–8 个十六进制字节';
   else if (remote && (!Number.isInteger(dlc) || dlc < 0 || dlc > 8)) reason = 'DLC 必须在 0–8';

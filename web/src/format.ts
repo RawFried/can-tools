@@ -5,7 +5,7 @@ import type { CanMode } from './types';
 
 export const MODE_LABELS: Readonly<Record<CanMode, string>> = {
   normal: '正常',
-  listen_only: '只听',
+  monitor: '监控',
   self_test: '自测',
 };
 
