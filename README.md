@@ -234,14 +234,14 @@ GitHub Actions（`.github/workflows/`，GitHub 管理的文件，仅在 GitHub `
 
 GitLab CI/CD（`.gitlab-ci.yml`，GitLab 管理的文件）：
 
-- `check`：分支 / MR 流水线运行前端 `npm ci`、类型检查、测试与构建，再跑 `cargo fmt --check`、
-  `clippy -D warnings` 与 `cargo test`。
-- `package`：`check` 通过后构建与 GitHub Release 相同的全部产物：**amd64 与 arm64** 的 `.deb`、
-  AppImage 与 `SHA256SUMS`（arm64 用 Zig + cargo-zigbuild），作为 GitLab 流水线产物保留 14 天。
-- `release_build` / `release_publish`：推送 `v*` 标签触发，校验版本后构建同样的双架构 `.deb`、AppImage
-  与 `SHA256SUMS`，并创建 / 更新对应 GitLab Release。
+- `package`：分支 / MR 流水线运行前端 `npm ci`、类型检查、测试与构建，以及 `cargo fmt --check`、
+  `clippy -D warnings` 与 `cargo test`，并构建与 GitHub Release 相同的全部产物：**amd64 与 arm64**
+  的 `.deb`、AppImage 与 `SHA256SUMS`（arm64 用 Zig + cargo-zigbuild），作为 GitLab 流水线产物保留 14 天。
+- `release_build` / `release_publish`：推送 `v*` 标签触发，校验版本后运行同样的检查并构建同样的双架构
+  `.deb`、AppImage 与 `SHA256SUMS`，并创建 / 更新对应 GitLab Release。
 - 流水线缓存 `.ci-cache/`（apt 包与索引、npm、Cargo registry/git、Zig、cargo-zigbuild、rustup arm64
-  target）、`target/` 与 `.tools/`（AppImage 工具），避免每个 job 重复下载与编译。
+  target）、`target/` 与 `.tools/`（AppImage 工具）；AppImage 工具从本项目 GitLab Generic Package
+  `appimage-tools/1.0.0` 读取，避免 GitLab runner 访问 GitHub 下载。
 
 远程仓库与分支分工：
 

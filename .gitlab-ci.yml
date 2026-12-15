@@ -2,7 +2,6 @@
 # GitHub Actions 的对应流水线位于 .github/workflows/，只由 GitHub 远程的 main 分支维护；
 # 推送到 GitLab 的 gitlab 分支会排除 .github/**。
 stages:
-  - check
   - build
   - release
 
@@ -36,6 +35,18 @@ default:
     - rm -rf /root/.cargo/registry /root/.cargo/git
     - ln -s "$CI_PROJECT_DIR/.ci-cache/cargo/registry" /root/.cargo/registry
     - ln -s "$CI_PROJECT_DIR/.ci-cache/cargo/git" /root/.cargo/git
+    # AppImage 工具从本项目 GitLab Generic Package 读取，避免直连 GitHub 下载。
+    - |
+      mkdir -p .tools
+      for f in appimagetool-x86_64.AppImage runtime-x86_64 runtime-aarch64; do
+        if [ ! -s ".tools/${f}" ]; then
+          curl -fsS --retry 3 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+            -o ".tools/${f}.tmp" \
+            "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/appimage-tools/1.0.0/${f}"
+          mv ".tools/${f}.tmp" ".tools/${f}"
+        fi
+      done
+      chmod +x .tools/appimagetool-x86_64.AppImage
     - |
       apt-get -o Dir::State::lists="$CI_PROJECT_DIR/.ci-cache/apt/lists" \
         -o Dir::Cache::archives="$CI_PROJECT_DIR/.ci-cache/apt/archives" update -qq
@@ -47,28 +58,8 @@ default:
         nodejs npm libudev-dev pkg-config curl ca-certificates xz-utils imagemagick librsvg2-bin
     - node --version && npm --version && cargo --version
 
-check:
-  stage: check
-  rules:
-    - if: $CI_COMMIT_TAG
-      when: never
-    - when: on_success
-  script:
-    - cd web
-    - npm ci --cache "$CI_PROJECT_DIR/.ci-cache/npm" --prefer-offline
-    - npm run check
-    - npm run test
-    - npm run build
-    - cd ..
-    - cargo fmt --all -- --check
-    - cargo clippy --workspace --all-targets -- -D warnings
-    - cargo test --workspace --all-targets
-
 .build_artifacts:
   stage: build
-  needs:
-    - job: check
-      optional: true
   script:
     - |
       version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
@@ -83,6 +74,8 @@ check:
     - npm run test
     - npm run build
     - cd ..
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets -- -D warnings
     - cargo test --workspace --all-targets
     - |
       if [ ! -x "$CI_PROJECT_DIR/.ci-cache/cargo-tools/bin/cargo-zigbuild" ]; then
