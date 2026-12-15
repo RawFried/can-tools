@@ -16,25 +16,15 @@ workflow:
 
 variables:
   CARGO_TERM_COLOR: always
-  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
-  RUSTUP_HOME: "$CI_PROJECT_DIR/.rustup"
 
 default:
-  image: node:22-bookworm
+  image: robot2404:latest
   retry: 1
-  cache:
-    key:
-      files:
-        - Cargo.lock
-        - web/package-lock.json
-    paths:
-      - .cargo/registry/
   before_script:
-    - apt-get update
-    - apt-get install -y --no-install-recommends libudev-dev pkg-config curl ca-certificates
-    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
-    - export PATH="$CARGO_HOME/bin:$PATH"
-    - rustup component add rustfmt clippy
+    - export PATH="/root/.cargo/bin:$PATH"
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm libudev-dev pkg-config curl ca-certificates xz-utils
+    - node --version && npm --version && cargo --version
 
 check:
   stage: check
@@ -78,11 +68,10 @@ release_build:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
   before_script:
-    - apt-get update
-    - apt-get install -y --no-install-recommends libudev-dev pkg-config imagemagick librsvg2-bin curl ca-certificates xz-utils
-    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
-    - export PATH="$CARGO_HOME/bin:$PATH"
-    - rustup component add rustfmt clippy
+    - export PATH="/root/.cargo/bin:$PATH"
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm libudev-dev pkg-config curl ca-certificates xz-utils imagemagick librsvg2-bin
+    - node --version && npm --version && cargo --version
   script:
     - |
       version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"

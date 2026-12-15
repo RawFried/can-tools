@@ -274,8 +274,7 @@ git push gitlab gitlab:main
 git push gitlab vX.Y.Z
 ```
 
-标签推送后 GitHub Release 与 GitLab Release 工作流会自动产出双架构安装包；CI 与 Release 都使用自带缓存的 Node 22 / stable Rust，
-并安装 `libudev-dev`、`pkg-config`；Release 额外使用 Zig、cargo-zigbuild 与 arm64 target。
+标签推送后 GitHub Release 与 GitLab Release 工作流会自动产出双架构安装包。GitHub Actions 使用 Node 22 / stable Rust，并安装 `libudev-dev`、`pkg-config`；GitLab 流水线使用 runner 本地缓存的 `robot2404:latest`（Ubuntu 24.04，预装 Rust nightly 及 rustfmt/clippy，Node/npm 与系统依赖由 apt 安装）；两边的 Release 额外使用 Zig、cargo-zigbuild 与 arm64 target。
 
 ## Debian / Ubuntu 包（.deb）
 
