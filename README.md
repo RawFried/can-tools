@@ -236,9 +236,11 @@ GitLab CI/CD（`.gitlab-ci.yml`，GitLab 管理的文件）：
 
 - `package`：分支 / MR 流水线运行前端 `npm ci`、类型检查、测试与构建，以及 `cargo fmt --check`、
   `clippy -D warnings` 与 `cargo test`，并构建与 GitHub Release 相同的全部产物：**amd64 与 arm64**
-  的 `.deb`、AppImage 与 `SHA256SUMS`（arm64 用 Zig + cargo-zigbuild），作为 GitLab 流水线产物保留 14 天。
+  的 `.deb`、AppImage、对应 `.md5` 校验文件与 `SHA256SUMS`（arm64 用 Zig + cargo-zigbuild），作为
+  GitLab 流水线产物保留 14 天，同时上传到 FTP `jzsoft/release_candidate/can-tools/`。
 - `release_build` / `release_publish`：推送 `v*` 标签触发，校验版本后运行同样的检查并构建同样的双架构
-  `.deb`、AppImage 与 `SHA256SUMS`，并创建 / 更新对应 GitLab Release。
+  `.deb`、AppImage、`.md5` 与 `SHA256SUMS`，将发布产物上传到 FTP `jzsoft/deploy/can-tools/`
+  （普通构建不会进入 `deploy/`），并创建 / 更新对应 GitLab Release。
 - 流水线缓存 `.ci-cache/`（apt 包与索引、npm、Cargo registry/git、Zig、cargo-zigbuild、rustup arm64
   target）、`target/` 与 `.tools/`（AppImage 工具）；AppImage 工具从本项目 GitLab Generic Package
   `appimage-tools/1.0.0` 读取，避免 GitLab runner 访问 GitHub 下载。

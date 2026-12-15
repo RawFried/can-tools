@@ -112,6 +112,22 @@ default:
     - ARCH=aarch64 BIN=target/aarch64-unknown-linux-gnu/release/can-tools SKIP_BUILD=1 ./packaging/build-appimage.sh
     - cd dist
     - sha256sum ./*.deb ./*.AppImage > SHA256SUMS
+    - |
+      cd "$CI_PROJECT_DIR"
+      version="$(sed -n 's/^VERSION=//p' release.env)"
+      md5sum "dist/can-tools_${version}_amd64.deb" | awk '{print $1}' > "dist/can-tools_${version}_amd64.md5"
+      md5sum "dist/can-tools_${version}_arm64.deb" | awk '{print $1}' > "dist/can-tools_${version}_arm64.md5"
+      md5sum "dist/can-tools-${version}-x86_64.AppImage" | awk '{print $1}' > "dist/can-tools-${version}-x86_64.md5"
+      md5sum "dist/can-tools-${version}-aarch64.AppImage" | awk '{print $1}' > "dist/can-tools-${version}-aarch64.md5"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        ftp_dir="ftp://ftp-jack:!23456u8@server01.jz/jzsoft/deploy/can-tools/"
+      else
+        ftp_dir="ftp://ftp-jack:!23456u8@server01.jz/jzsoft/release_candidate/can-tools/"
+      fi
+      echo "上传产物到 ${ftp_dir}"
+      curl -fsS --ftp-create-dirs -T \
+        "{dist/can-tools_${version}_amd64.deb,dist/can-tools_${version}_amd64.md5,dist/can-tools_${version}_arm64.deb,dist/can-tools_${version}_arm64.md5,dist/can-tools-${version}-x86_64.AppImage,dist/can-tools-${version}-x86_64.md5,dist/can-tools-${version}-aarch64.AppImage,dist/can-tools-${version}-aarch64.md5,dist/SHA256SUMS}" \
+        "${ftp_dir}"
 
 package:
   extends: .build_artifacts
@@ -124,6 +140,7 @@ package:
     paths:
       - dist/*.deb
       - dist/*.AppImage
+      - dist/*.md5
       - dist/SHA256SUMS
     expire_in: 14 days
 
@@ -136,6 +153,7 @@ release_build:
     paths:
       - dist/*.deb
       - dist/*.AppImage
+      - dist/*.md5
       - dist/SHA256SUMS
     reports:
       dotenv: release.env
