@@ -2,6 +2,7 @@
 /target
 /dist
 /.tools
+/.ci-cache
 
 # ---- Web 依赖 ----
 node_modules/

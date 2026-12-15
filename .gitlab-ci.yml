@@ -3,7 +3,7 @@
 # 推送到 GitLab 的 gitlab 分支会排除 .github/**。
 stages:
   - check
-  - package
+  - build
   - release
 
 workflow:
@@ -19,11 +19,32 @@ variables:
 
 default:
   image: robot2404:latest
-  retry: 1
+  retry: 2
+  cache:
+    key:
+      prefix: "ci-v1"
+      files:
+        - Cargo.lock
+        - web/package-lock.json
+    paths:
+      - .ci-cache/
+      - target/
+      - .tools/
   before_script:
     - export PATH="/root/.cargo/bin:$PATH"
-    - apt-get update -qq
-    - DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm libudev-dev pkg-config curl ca-certificates xz-utils
+    - mkdir -p .ci-cache/apt/lists/partial .ci-cache/apt/archives/partial .ci-cache/cargo/registry .ci-cache/cargo/git .ci-cache/npm .ci-cache/tools
+    - rm -rf /root/.cargo/registry /root/.cargo/git
+    - ln -s "$CI_PROJECT_DIR/.ci-cache/cargo/registry" /root/.cargo/registry
+    - ln -s "$CI_PROJECT_DIR/.ci-cache/cargo/git" /root/.cargo/git
+    - |
+      apt-get -o Dir::State::lists="$CI_PROJECT_DIR/.ci-cache/apt/lists" \
+        -o Dir::Cache::archives="$CI_PROJECT_DIR/.ci-cache/apt/archives" update -qq
+      DEBIAN_FRONTEND=noninteractive apt-get \
+        -o Dir::State::lists="$CI_PROJECT_DIR/.ci-cache/apt/lists" \
+        -o Dir::Cache::archives="$CI_PROJECT_DIR/.ci-cache/apt/archives" \
+        -o APT::Keep-Downloaded-Packages=true \
+        install -y --no-install-recommends \
+        nodejs npm libudev-dev pkg-config curl ca-certificates xz-utils imagemagick librsvg2-bin
     - node --version && npm --version && cargo --version
 
 check:
@@ -34,7 +55,7 @@ check:
     - when: on_success
   script:
     - cd web
-    - npm ci
+    - npm ci --cache "$CI_PROJECT_DIR/.ci-cache/npm" --prefer-offline
     - npm run check
     - npm run test
     - npm run build
@@ -43,65 +64,80 @@ check:
     - cargo clippy --workspace --all-targets -- -D warnings
     - cargo test --workspace --all-targets
 
-package_deb:
-  stage: package
+.build_artifacts:
+  stage: build
   needs:
-    - check
-  rules:
-    - if: $CI_COMMIT_TAG
-      when: never
-    - when: on_success
-  script:
-    - cd web
-    - npm ci
-    - npm run build
-    - cd ..
-    - ZIG=0 ./packaging/build-deb.sh
-  artifacts:
-    name: "can-tools-deb-${CI_COMMIT_SHORT_SHA}"
-    paths:
-      - dist/*.deb
-    expire_in: 14 days
-
-release_build:
-  stage: release
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v/
-  before_script:
-    - export PATH="/root/.cargo/bin:$PATH"
-    - apt-get update -qq
-    - DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm libudev-dev pkg-config curl ca-certificates xz-utils imagemagick librsvg2-bin
-    - node --version && npm --version && cargo --version
+    - job: check
+      optional: true
   script:
     - |
       version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-      if [ "$CI_COMMIT_TAG" != "v${version}" ]; then
+      if [ -n "${CI_COMMIT_TAG:-}" ] && [ "$CI_COMMIT_TAG" != "v${version}" ]; then
         echo "标签 ${CI_COMMIT_TAG} 与 Cargo.toml 版本 v${version} 不一致" >&2
         exit 1
       fi
       printf 'VERSION=%s\n' "${version}" > release.env
     - cd web
-    - npm ci
+    - npm ci --cache "$CI_PROJECT_DIR/.ci-cache/npm" --prefer-offline
     - npm run check
     - npm run test
     - npm run build
     - cd ..
     - cargo test --workspace --all-targets
+    - |
+      if [ ! -x "$CI_PROJECT_DIR/.ci-cache/cargo-tools/bin/cargo-zigbuild" ]; then
+        cargo install cargo-zigbuild --locked --version 0.23.0 --root "$CI_PROJECT_DIR/.ci-cache/cargo-tools"
+      fi
+      if [ ! -x "$CI_PROJECT_DIR/.ci-cache/zig/zig-x86_64-linux-0.16.0/zig" ]; then
+        mkdir -p "$CI_PROJECT_DIR/.ci-cache/zig"
+        curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+          -o "$CI_PROJECT_DIR/.ci-cache/zig/zig.tar.xz" \
+          https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+        tar -xJf "$CI_PROJECT_DIR/.ci-cache/zig/zig.tar.xz" -C "$CI_PROJECT_DIR/.ci-cache/zig"
+        rm -f "$CI_PROJECT_DIR/.ci-cache/zig/zig.tar.xz"
+      fi
+      ln -sf "$CI_PROJECT_DIR/.ci-cache/zig/zig-x86_64-linux-0.16.0/zig" /usr/local/bin/zig
+      export PATH="$CI_PROJECT_DIR/.ci-cache/cargo-tools/bin:$PATH"
+      zig version
+      command -v cargo-zigbuild
+    - |
+      tc="$(rustup show active-toolchain | awk '{print $1}')"
+      rustlib="/root/.rustup/toolchains/${tc}/lib/rustlib"
+      if [ -d "$CI_PROJECT_DIR/.ci-cache/rustup-target/aarch64-unknown-linux-gnu" ]; then
+        mkdir -p "$rustlib"
+        rm -rf "$rustlib/aarch64-unknown-linux-gnu"
+        ln -s "$CI_PROJECT_DIR/.ci-cache/rustup-target/aarch64-unknown-linux-gnu" "$rustlib/aarch64-unknown-linux-gnu"
+      else
+        rustup target add aarch64-unknown-linux-gnu
+        mkdir -p "$CI_PROJECT_DIR/.ci-cache/rustup-target"
+        cp -a "$rustlib/aarch64-unknown-linux-gnu" "$CI_PROJECT_DIR/.ci-cache/rustup-target/"
+      fi
     - cargo build --release --locked
     - ZIG=0 SKIP_BUILD=1 BIN=target/release/can-tools ./packaging/build-deb.sh
     - SKIP_BUILD=1 ./packaging/build-appimage.sh
-    - |
-      curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
-        -o /tmp/zig.tar.xz https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
-      tar -xJf /tmp/zig.tar.xz -C /opt
-      ln -sf /opt/zig-x86_64-linux-0.16.0/zig /usr/local/bin/zig
-      zig version
-    - command -v cargo-zigbuild >/dev/null || cargo install cargo-zigbuild --locked --version 0.23.0
-    - rustup target add aarch64-unknown-linux-gnu
     - ARCH=arm64 ./packaging/build-deb.sh
     - ARCH=aarch64 BIN=target/aarch64-unknown-linux-gnu/release/can-tools SKIP_BUILD=1 ./packaging/build-appimage.sh
     - cd dist
     - sha256sum ./*.deb ./*.AppImage > SHA256SUMS
+
+package:
+  extends: .build_artifacts
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  artifacts:
+    name: "can-tools-${CI_COMMIT_SHORT_SHA}"
+    paths:
+      - dist/*.deb
+      - dist/*.AppImage
+      - dist/SHA256SUMS
+    expire_in: 14 days
+
+release_build:
+  extends: .build_artifacts
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
   artifacts:
     name: "can-tools-${CI_COMMIT_TAG}"
     paths:

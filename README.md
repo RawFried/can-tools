@@ -238,9 +238,12 @@ GitLab CI/CD（`.gitlab-ci.yml`，GitLab 管理的文件）：
 
 - `check`：分支 / MR 流水线运行前端 `npm ci`、类型检查、测试与构建，再跑 `cargo fmt --check`、
   `clippy -D warnings` 与 `cargo test`。
-- `package_deb`：`check` 通过后构建本机架构 `.deb` 并作为 GitLab 流水线产物保留 14 天。
-- `release_build` / `release_publish`：推送 `v*` 标签触发，校验版本后构建 **amd64 与 arm64** 的 `.deb`、
-  AppImage 与 `SHA256SUMS`（arm64 用 Zig + cargo-zigbuild），并创建 / 更新对应 GitLab Release。
+- `package`：`check` 通过后构建与 GitHub Release 相同的全部产物：**amd64 与 arm64** 的 `.deb`、
+  AppImage 与 `SHA256SUMS`（arm64 用 Zig + cargo-zigbuild），作为 GitLab 流水线产物保留 14 天。
+- `release_build` / `release_publish`：推送 `v*` 标签触发，校验版本后构建同样的双架构 `.deb`、AppImage
+  与 `SHA256SUMS`，并创建 / 更新对应 GitLab Release。
+- 流水线缓存 `.ci-cache/`（apt 包与索引、npm、Cargo registry/git、Zig、cargo-zigbuild、rustup arm64
+  target）、`target/` 与 `.tools/`（AppImage 工具），避免每个 job 重复下载与编译。
 
 远程仓库与分支分工：
 
