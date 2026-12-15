@@ -1,0 +1,191 @@
+# GitLab CI/CD（GitLab 管理的文件）。
+# GitHub Actions 的对应流水线位于 .github/workflows/，只由 GitHub 远程的 main 分支维护；
+# 推送到 GitLab 的 gitlab 分支会排除 .github/**。
+stages:
+  - check
+  - package
+  - release
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  CARGO_TERM_COLOR: always
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+  RUSTUP_HOME: "$CI_PROJECT_DIR/.rustup"
+
+default:
+  image: node:22-bookworm
+  retry: 1
+  cache:
+    key:
+      files:
+        - Cargo.lock
+        - web/package-lock.json
+    paths:
+      - .cargo/registry/
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends libudev-dev pkg-config curl ca-certificates
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - rustup component add rustfmt clippy
+
+check:
+  stage: check
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  script:
+    - cd web
+    - npm ci
+    - npm run check
+    - npm run test
+    - npm run build
+    - cd ..
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets -- -D warnings
+    - cargo test --workspace --all-targets
+
+package_deb:
+  stage: package
+  needs:
+    - check
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  script:
+    - cd web
+    - npm ci
+    - npm run build
+    - cd ..
+    - ZIG=0 ./packaging/build-deb.sh
+  artifacts:
+    name: "can-tools-deb-${CI_COMMIT_SHORT_SHA}"
+    paths:
+      - dist/*.deb
+    expire_in: 14 days
+
+release_build:
+  stage: release
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends libudev-dev pkg-config imagemagick librsvg2-bin curl ca-certificates xz-utils
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - rustup component add rustfmt clippy
+  script:
+    - |
+      version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+      if [ "$CI_COMMIT_TAG" != "v${version}" ]; then
+        echo "标签 ${CI_COMMIT_TAG} 与 Cargo.toml 版本 v${version} 不一致" >&2
+        exit 1
+      fi
+      printf 'VERSION=%s\n' "${version}" > release.env
+    - cd web
+    - npm ci
+    - npm run check
+    - npm run test
+    - npm run build
+    - cd ..
+    - cargo test --workspace --all-targets
+    - cargo build --release --locked
+    - ZIG=0 SKIP_BUILD=1 BIN=target/release/can-tools ./packaging/build-deb.sh
+    - SKIP_BUILD=1 ./packaging/build-appimage.sh
+    - |
+      curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+        -o /tmp/zig.tar.xz https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+      tar -xJf /tmp/zig.tar.xz -C /opt
+      ln -sf /opt/zig-x86_64-linux-0.16.0/zig /usr/local/bin/zig
+      zig version
+    - command -v cargo-zigbuild >/dev/null || cargo install cargo-zigbuild --locked --version 0.23.0
+    - rustup target add aarch64-unknown-linux-gnu
+    - ARCH=arm64 ./packaging/build-deb.sh
+    - ARCH=aarch64 BIN=target/aarch64-unknown-linux-gnu/release/can-tools SKIP_BUILD=1 ./packaging/build-appimage.sh
+    - cd dist
+    - sha256sum ./*.deb ./*.AppImage > SHA256SUMS
+  artifacts:
+    name: "can-tools-${CI_COMMIT_TAG}"
+    paths:
+      - dist/*.deb
+      - dist/*.AppImage
+      - dist/SHA256SUMS
+    reports:
+      dotenv: release.env
+    expire_in: never
+
+release_publish:
+  stage: release
+  needs:
+    - job: release_build
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  before_script: []
+  cache: []
+  script:
+    - |
+      test -n "${VERSION:-}" || { echo "缺少 VERSION（来自 release_build 的 dotenv 产物）" >&2; exit 1; }
+      base="${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/dist"
+      api="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"
+      payload="$(cat <<JSON
+      {
+        "name": "CAN Tools ${VERSION}",
+        "tag_name": "${CI_COMMIT_TAG}",
+        "description": "CAN Tools ${CI_COMMIT_TAG#v} 发布",
+        "assets": {
+          "links": [
+            {
+              "name": "can-tools_${VERSION}_amd64.deb",
+              "url": "${base}/can-tools_${VERSION}_amd64.deb?job=release_build",
+              "link_type": "package"
+            },
+            {
+              "name": "can-tools_${VERSION}_arm64.deb",
+              "url": "${base}/can-tools_${VERSION}_arm64.deb?job=release_build",
+              "link_type": "package"
+            },
+            {
+              "name": "can-tools-${VERSION}-x86_64.AppImage",
+              "url": "${base}/can-tools-${VERSION}-x86_64.AppImage?job=release_build",
+              "link_type": "package"
+            },
+            {
+              "name": "can-tools-${VERSION}-aarch64.AppImage",
+              "url": "${base}/can-tools-${VERSION}-aarch64.AppImage?job=release_build",
+              "link_type": "package"
+            },
+            {
+              "name": "SHA256SUMS",
+              "url": "${base}/SHA256SUMS?job=release_build",
+              "link_type": "other"
+            }
+          ]
+        }
+      }
+      JSON
+      )"
+      if curl -fsS --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${api}/${CI_COMMIT_TAG}" >/dev/null 2>&1; then
+        curl -fsS --request PUT \
+          --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          --header "Content-Type: application/json" \
+          --data "$(printf '{"name":"CAN Tools %s","description":"CAN Tools %s 发布"}' "${VERSION}" "${VERSION}")" \
+          "${api}/${CI_COMMIT_TAG}" >/dev/null
+        echo "GitLab Release ${CI_COMMIT_TAG} 已存在，已更新名称与说明"
+      else
+        curl -fsS --request POST \
+          --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          --header "Content-Type: application/json" \
+          --data "${payload}" \
+          "${api}" >/dev/null
+        echo "GitLab Release ${CI_COMMIT_TAG} 已创建"
+      fi

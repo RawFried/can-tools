@@ -225,7 +225,7 @@ endfield 主题使用自托管的 [Saira](https://github.com/googlefonts/saira-f
 
 ## CI / CD
 
-GitHub Actions：
+GitHub Actions（`.github/workflows/`，GitHub 管理的文件，仅在 GitHub `main` 分支维护）：
 
 - `.github/workflows/ci.yml`：push / pull request 触发。先跑前端 `npm ci`、类型检查、测试与构建，再跑
   `cargo fmt --check`、`clippy -D warnings`、`cargo test`；通过后在 `ubuntu-24.04` 上用本机工具链
@@ -233,6 +233,32 @@ GitHub Actions：
 - `.github/workflows/release.yml`：推送 `v*` 标签触发。校验标签与 `Cargo.toml` 版本一致，重跑前端与
   Rust 测试，分别构建 **amd64 与 arm64** 的 `.deb`、AppImage（arm64 用 Zig + cargo-zigbuild 交叉编译），
   生成 `SHA256SUMS`，并创建 / 更新对应 GitHub Release。
+
+GitLab CI/CD（`.gitlab-ci.yml`，GitLab 管理的文件）：
+
+- `check`：分支 / MR 流水线运行前端 `npm ci`、类型检查、测试与构建，再跑 `cargo fmt --check`、
+  `clippy -D warnings` 与 `cargo test`。
+- `package_deb`：`check` 通过后构建本机架构 `.deb` 并作为 GitLab 流水线产物保留 14 天。
+- `release_build` / `release_publish`：推送 `v*` 标签触发，校验版本后构建 **amd64 与 arm64** 的 `.deb`、
+  AppImage 与 `SHA256SUMS`（arm64 用 Zig + cargo-zigbuild），并创建 / 更新对应 GitLab Release。
+
+远程仓库与分支分工：
+
+- `origin` → GitHub `https://github.com/RawFried/can-tools.git`，本地 `main` 分支包含 `.github/**`；
+- `gitlab` → GitLab `http://server01.jz/iobox/cantool`，本地 `gitlab` 分支推送到其 `main` 分支。
+  `gitlab` 分支不包含 `.github/**`（上传时排除 GitHub 相关文件），只保留 `.gitlab-ci.yml` 等
+  GitLab 管理的文件；其余代码与 `main` 保持同步。
+
+同步 `main` 到 GitLab（合并后确保 `.github/` 保持删除）：
+
+```bash
+git checkout gitlab
+git merge main
+git rm -r --ignore-unmatch .github
+git commit -m "chore(gitlab): exclude GitHub-only files"   # 仅当合并带回 .github 时需要
+git push gitlab
+git checkout main
+```
 
 发布新版本：
 
@@ -243,9 +269,12 @@ git commit -am "chore(release): bump version to X.Y.Z"
 git tag -a vX.Y.Z -m "CAN Tools X.Y.Z"
 git push origin main
 git push origin vX.Y.Z
+# 同步代码到 GitLab 并推送同一标签（GitLab Release 工作流随之触发）
+git push gitlab gitlab:main
+git push gitlab vX.Y.Z
 ```
 
-标签推送后 Release 工作流自动产出双架构安装包；CI 与 Release 都使用自带缓存的 Node 22 / stable Rust，
+标签推送后 GitHub Release 与 GitLab Release 工作流会自动产出双架构安装包；CI 与 Release 都使用自带缓存的 Node 22 / stable Rust，
 并安装 `libudev-dev`、`pkg-config`；Release 额外使用 Zig、cargo-zigbuild 与 arm64 target。
 
 ## Debian / Ubuntu 包（.deb）
